@@ -76,6 +76,10 @@ quickmark --help
 
 快捷键按 Windows 和 Linux 记法列出，macOS 请以应用菜单显示为准。即时编辑时，普通段落中按 Enter 新建段落，`Shift+Enter` 段内换行；列表项末尾按 Enter 续写，在空列表项按 Enter 结束列表。打开渲染后的普通链接时，按住菜单快捷键所用的修饰键再点击。
 
+### 许可证
+
+Quickmark 采用 [MIT 许可证](LICENSE)。分发本软件的副本或实质性部分时，须保留版权声明和许可声明。
+
 ## English
 
 Quickmark is a desktop Markdown editor built with Python and PySide6 for notes, documentation, and technical writing. Its default single-column view shows Markdown source in the paragraph you are editing and renders it in place when you move away. Documents are saved as plain UTF-8 Markdown files.
@@ -149,3 +153,7 @@ To update, run `git pull --ff-only` from the checkout. If dependencies have chan
 | Toggle the outline | `Ctrl+Shift+O` |
 
 Shortcuts use Windows and Linux notation. On macOS, use the keys shown in the app menus. In live editing, Enter starts a new paragraph and `Shift+Enter` inserts a line break. Enter continues a list item, and pressing it on an empty item ends the list. To open a regular rendered link, hold the modifier used in menu shortcuts while clicking it.
+
+### License
+
+Quickmark is released under the [MIT License](LICENSE). Keep the copyright and permission notices in any copy or substantial portion of the software you distribute.
