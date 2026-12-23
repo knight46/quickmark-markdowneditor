@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "quickmark-markdowneditor"
+version = "0.1.0"
+description = "A desktop Markdown editor with live editing and PDF and HTML export"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "PySide6-Essentials>=6.10,<7",
+    "markdown-it-py>=4,<5",
+    "mdit-py-plugins>=0.8,<0.9",
+    "nh3>=0.3.8,<0.4",
+    "pygments>=2.19,<3",
+    "ziamath>=0.13,<0.14",
+    "mmdr>=0.4.2,<0.5",
+]
+
+[project.scripts]
+quickmark = "quickmark_editor.quickmark:main"
+
+[project.urls]
+Repository = "https://github.com/knight46/quickmark-markdowneditor"
+
+[tool.setuptools]
+packages = ["quickmark_editor"]
+package-dir = { quickmark_editor = "." }

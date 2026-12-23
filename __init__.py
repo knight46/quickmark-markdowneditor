@@ -1,0 +1,1 @@
+"""Quickmark desktop Markdown editor."""
