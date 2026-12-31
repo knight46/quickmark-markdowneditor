@@ -1,6 +1,6 @@
 # Quickmark
 
-[中文](#中文) · [English](#english)
+[中文](#中文) · [macOS 安装与配置](#macos-安装与配置) · [English](#english) · [macOS setup](#macos-setup)
 
 ## 中文
 
@@ -9,6 +9,78 @@ Quickmark 是一个用 Python 和 PySide6 编写的桌面 Markdown 编辑器，�
 ### Windows 便携版
 
 从 [GitHub Releases](https://github.com/knight46/quickmark-markdowneditor/releases/latest) 下载 `Quickmark-*-windows-x64.zip`，完整解压后双击 `Quickmark.exe` 即可运行，无需安装 Python 或 uv。用 `Ctrl+O` 打开 `.md`，也可以把文件拖到 `Quickmark.exe` 上。如需双击 `.md` 直接打开，可在 Windows 的「打开方式」中选择该 EXE。
+
+### macOS 安装与配置
+
+#### 1. 选择安装包
+
+打开苹果菜单  →「关于本机」，确认系统为 **macOS 14 Sonoma 或更高版本**，再查看芯片或处理器。前往 [GitHub Releases](https://github.com/knight46/quickmark-markdowneditor/releases/latest) 的 **Assets**，下载对应的 ZIP 和同名的 `.zip.sha256` 文件。应用已经包含 Python 和 Qt。
+
+| 关于本机 | 选择的文件 |
+| --- | --- |
+| 芯片为 Apple M 系列 | `Quickmark-版本号-macos-arm64.zip` |
+| 处理器为 Intel | `Quickmark-版本号-macos-x86_64.zip` |
+
+#### 2. 验证并安装
+
+在「终端」中校验下载的文件。下面以 Apple Silicon 版为例，Intel 用户把 `arm64` 改为 `x86_64`。如果版本不同，按下载的文件名修改第一行。
+
+```sh
+zip="Quickmark-0.2.0-macos-arm64.zip"
+cd "$HOME/Downloads"
+shasum -a 256 -c "$zip.sha256"
+```
+
+1. 看到 `OK` 后，在访达中双击 ZIP，打开解压出的 `Quickmark` 文件夹，把 **Quickmark.app** 拖到「应用程序」。校验失败时请停止安装并重新下载。
+2. 在「应用程序」中双击 Quickmark。当前构建使用本地临时签名，未使用 Apple Developer ID 签名，也未经 Apple 公证。若系统提示无法验证开发者，请先阅读 [Apple 的安全说明](https://support.apple.com/zh-cn/102445)。仅在确认来源可信且校验通过后，才考虑在「系统设置 → 隐私与安全性」中为此应用选择「仍要打开」。若系统提示应用已损坏或包含恶意软件，请勿继续。
+3. 按 `⌘O` 打开文档，或把 `.md` 拖到应用图标上。要把它设为[默认打开方式](https://support.apple.com/zh-cn/guide/mac-help/mh35597/mac)，在访达中选中一个 `.md` 文件，按 `⌘I`，展开「打开方式」，选择 Quickmark，再点「全部更改」。
+
+#### 3. 在终端使用应用
+
+不需要额外配置就能通过系统命令打开已有文件。路径含空格时请保留引号。
+
+```sh
+open -a Quickmark
+open -a Quickmark "$HOME/Documents/会议 记录.md"
+```
+
+如果希望在任意目录直接输入 `quickmark`，先用 `command -v quickmark` 检查是否已有同名命令。如果没有，且应用装在 `/Applications`，在默认的 zsh 中执行一次以下命令。
+
+```sh
+mkdir -p "$HOME/.local/bin"
+ln -s "/Applications/Quickmark.app/Contents/MacOS/Quickmark" "$HOME/.local/bin/quickmark"
+grep -qxF 'export PATH="$HOME/.local/bin:$PATH"' ~/.zshrc 2>/dev/null || echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
+export PATH="$HOME/.local/bin:$PATH"
+quickmark --help
+```
+
+下面的命令可分别用于启动、打开已有文档和直接导出 PDF。直接启动的终端会等到窗口关闭。需要立即返回终端时可以用上面的 `open -a`。
+
+```sh
+quickmark
+quickmark "会议 记录.md"
+quickmark --export-pdf "会议 记录.pdf" "会议 记录.md"
+```
+
+#### 4. 快捷键、更新与排错
+
+- 用 `⌘S` 保存，`⌘⇧S` 另存为，`⌘F` 查找，`⌘V` 粘贴图片，`⌘Z` 撤销，`⌘⇧Z` 重做。`⌘↑` 和 `⌘↓` 跳到文档首尾，`⌘⇧C` 插入行内代码，`⌘⌥1` 到 `⌘⌥4` 切换视图。
+- 更新时保存文档并按 `⌘Q` 退出，校验新版本后替换「应用程序」内的 Quickmark.app。安装位置不变时，终端命令可以继续使用。
+- 若找不到命令，请检查 `ls -l "$HOME/.local/bin/quickmark"` 是否指向实际应用路径，重新打开终端并运行 `command -v quickmark`。若提示处理器类型不匹配，请重新核对芯片和安装包。
+
+#### 5. 从源码运行（可选）
+
+需要改代码时可选择源码安装。先运行 `git --version`，若没有 Git，运行 `xcode-select --install` 并等待安装完成。已安装 Homebrew 的用户可运行 `brew install uv`，其他用户可按 [uv 官方指南](https://docs.astral.sh/uv/getting-started/installation/) 安装。重新打开终端后执行以下命令。
+
+```sh
+git clone https://github.com/knight46/quickmark-markdowneditor.git
+cd quickmark-markdowneditor
+uv python install 3.13
+uv sync --frozen --python 3.13
+uv run --frozen quickmark
+```
+
+如需在 Mac 上自行构建当前芯片对应的 ZIP，在仓库根目录运行 `uv run --frozen --with pyinstaller==6.22.3 python packaging/build_portable.py`，产物位于 `dist/`。若要把源码版装成全局命令，请使用下方的 `uv tool install` 方式，避免同时创建第 3 步中的同名链接。
 
 ### 功能
 
@@ -25,7 +97,7 @@ Quickmark 是一个用 Python 和 PySide6 编写的桌面 Markdown 编辑器，�
 
 从源码安装需要 Git、Python 3.10 或更新版本，以及图形桌面环境。以下命令使用 Python 3.13。可以从 [Python 官网](https://www.python.org/downloads/) 下载安装包，也可以用 `uv python install 3.13` 下载独立的 Python 环境。
 
-已验证 Windows x64 和 Ubuntu x64（WSL）上的安装与启动。已核对 macOS Intel 和 Apple Silicon 的依赖可用性；macOS 图形界面尚待实测。使用仓库锁定的 Qt 版本需要 macOS 14 或更新版本，Linux 需要 glibc 2.34 或更新版本。
+已验证 Windows x64 和 Ubuntu x64（WSL）上的安装与启动。仓库锁定的 Qt 版本需要 macOS 14 或更新版本，Linux 需要 glibc 2.34 或更新版本。Mac 用户可直接参阅[安装与配置](#macos-安装与配置)。
 
 ```sh
 git clone https://github.com/knight46/quickmark-markdowneditor.git
@@ -97,6 +169,78 @@ Quickmark is a desktop Markdown editor built with Python and PySide6 for notes, 
 
 Download `Quickmark-*-windows-x64.zip` from [GitHub Releases](https://github.com/knight46/quickmark-markdowneditor/releases/latest). Extract the full archive and double-click `Quickmark.exe`. Python and uv are unnecessary. Press `Ctrl+O` to open a `.md` file or drop it onto `Quickmark.exe`. To open Markdown files by double-clicking them, select the executable in the Windows **Open with** dialog.
 
+### macOS setup
+
+#### 1. Choose the right download
+
+Open the Apple menu  → **About This Mac**. Check that you have **macOS 14 Sonoma or later** and look for the chip or processor. Under **Assets** on [GitHub Releases](https://github.com/knight46/quickmark-markdowneditor/releases/latest), download the matching ZIP and its `.zip.sha256` file. The app includes Python and Qt.
+
+| About This Mac | Download |
+| --- | --- |
+| Apple M-series chip | `Quickmark-VERSION-macos-arm64.zip` |
+| Intel processor | `Quickmark-VERSION-macos-x86_64.zip` |
+
+#### 2. Verify and install
+
+Open Terminal and check the download. This example uses Apple Silicon. For Intel, replace `arm64` with `x86_64`. Adjust the version on the first line to match your download.
+
+```sh
+zip="Quickmark-0.2.0-macos-arm64.zip"
+cd "$HOME/Downloads"
+shasum -a 256 -c "$zip.sha256"
+```
+
+1. When you see `OK`, double-click the ZIP in Finder, open the extracted `Quickmark` folder and drag **Quickmark.app** to **Applications**. If verification fails, stop and download the files again.
+2. Open Quickmark from Applications. The app has an ad hoc signature. It has no Apple Developer ID signature or Apple notarization. If macOS cannot verify the developer, read [Apple’s security guidance](https://support.apple.com/en-us/102445). Only consider **System Settings → Privacy & Security → Open Anyway** if you trust the source and the checksum matches. Stop if macOS reports damage or malware.
+3. Press `⌘O` or drop a Markdown document onto the app icon. To [change the default app](https://support.apple.com/guide/mac-help/choose-an-app-to-open-a-file-mh35597/mac), select a `.md` file in Finder, press `⌘I`, expand **Open with**, choose Quickmark and click **Change All**.
+
+#### 3. Launch from Terminal
+
+The built-in `open` command works immediately. Use an existing file and quote paths that contain spaces.
+
+```sh
+open -a Quickmark
+open -a Quickmark "$HOME/Documents/Meeting notes.md"
+```
+
+For a shorter command, first run `command -v quickmark` to check for an existing launcher. If there is none and you installed the app in `/Applications`, run the following once in the default zsh shell.
+
+```sh
+mkdir -p "$HOME/.local/bin"
+ln -s "/Applications/Quickmark.app/Contents/MacOS/Quickmark" "$HOME/.local/bin/quickmark"
+grep -qxF 'export PATH="$HOME/.local/bin:$PATH"' ~/.zshrc 2>/dev/null || echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
+export PATH="$HOME/.local/bin:$PATH"
+quickmark --help
+```
+
+Use these commands separately to start the editor, open an existing document or export a PDF. The launcher waits for the window to close. Use `open -a` above to return to your shell immediately.
+
+```sh
+quickmark
+quickmark "Meeting notes.md"
+quickmark --export-pdf "Meeting notes.pdf" "Meeting notes.md"
+```
+
+#### 4. Shortcuts, updates and troubleshooting
+
+- Press `⌘S` to save, `⌘⇧S` to save as, `⌘F` to find, `⌘V` to paste an image, `⌘Z` to undo and `⌘⇧Z` to redo. Use `⌘↑` and `⌘↓` for the start and end of the document, `⌘⇧C` for inline code and `⌘⌥1` through `⌘⌥4` to switch views.
+- To update, save your work, quit with `⌘Q`, verify the new download and replace Quickmark.app in Applications. The link continues to work if the installation path stays the same.
+- If the shell cannot find the command, check the target with `ls -l "$HOME/.local/bin/quickmark"`. Reopen Terminal and run `command -v quickmark`. For a CPU type error, check that you downloaded the correct build for your chip.
+
+#### 5. Run from source (optional)
+
+For development, check `git --version` first. If Git is missing, run `xcode-select --install` and wait for installation to finish. Install uv with `brew install uv` if you have Homebrew, or follow the [uv installation guide](https://docs.astral.sh/uv/getting-started/installation/). Open a new terminal and run the following commands.
+
+```sh
+git clone https://github.com/knight46/quickmark-markdowneditor.git
+cd quickmark-markdowneditor
+uv python install 3.13
+uv sync --frozen --python 3.13
+uv run --frozen quickmark
+```
+
+To build a ZIP for your Mac’s architecture, run `uv run --frozen --with pyinstaller==6.22.3 python packaging/build_portable.py` from the repository root. Look in `dist/` for the result. To install a global command from source, use the `uv tool install` instructions below and skip the symbolic link in step 3.
+
 ### Features
 
 - Four views for live editing, full source, split preview, and reading.
@@ -112,7 +256,7 @@ Download `Quickmark-*-windows-x64.zip` from [GitHub Releases](https://github.com
 
 Installing from source requires Git, Python 3.10 or later, and a graphical desktop. The commands below use Python 3.13. Download Python from [Python.org](https://www.python.org/downloads/) or use `uv python install 3.13` to let uv manage the interpreter.
 
-Installation and startup were verified on Windows x64 and Ubuntu x64 under WSL. Dependencies resolve on Intel and Apple Silicon Macs, with the macOS GUI still awaiting a test. The locked Qt version requires macOS 14 or later or, on Linux, glibc 2.34 or later.
+Installation and startup were verified on Windows x64 and Ubuntu x64 under WSL. The locked Qt version requires macOS 14 or later or, on Linux, glibc 2.34 or later. Mac users can follow the [macOS setup guide](#macos-setup).
 
 ```sh
 git clone https://github.com/knight46/quickmark-markdowneditor.git
