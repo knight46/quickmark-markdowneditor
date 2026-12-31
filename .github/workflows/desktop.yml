@@ -1,0 +1,103 @@
+name: Quickmark desktop builds
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths: ['*.py', 'tests/**', 'packaging/**', 'pyproject.toml', 'uv.lock', '.github/workflows/desktop.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: '3.13'
+      - name: Test the editor
+        run: uv run --frozen python -m unittest discover -s tests -v
+        env:
+          QT_QPA_PLATFORM: offscreen
+      - name: Build the portable ZIP
+        run: uv run --frozen --with pyinstaller==6.22.3 python packaging/build_portable.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-portable
+          path: dist/Quickmark-*-windows-x64.zip*
+          if-no-files-found: error
+
+  verify:
+    needs: build
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-portable
+          path: release
+      - name: Test the extracted ZIP on a fresh Windows runner
+        shell: pwsh
+        run: |
+          $archive = Get-ChildItem -LiteralPath release -Filter '*.zip'
+          ./packaging/verify_windows.ps1 -Archive $archive.FullName -OutputFolder (Join-Path $env:RUNNER_TEMP 'quickmark-verify')
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-portable-smoke-pdf
+          path: ${{ runner.temp }}/quickmark-verify/*.pdf
+          if-no-files-found: error
+
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: '3.13'
+      - name: Test editing, shortcuts, recovery and Finder file events
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: uv run --frozen python -m unittest discover -s tests -v
+      - name: Build the native app bundle
+        run: uv run --frozen --with pyinstaller==6.22.3 python packaging/build_portable.py
+      - name: Verify the extracted app and export PDFs with the native Qt backend
+        run: bash packaging/verify_macos.sh dist/*-macos-${{ matrix.arch }}.zip "$RUNNER_TEMP/Quickmark test"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.arch }}-portable
+          path: dist/Quickmark-*-macos-${{ matrix.arch }}.zip*
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [verify, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '*-portable'
+          merge-multiple: true
+          path: release
+      - name: Publish to GitHub Releases
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          for platform in windows-x64 macos-arm64 macos-x86_64; do
+            (cd release && sha256sum -c "Quickmark-$version-$platform.zip.sha256")
+          done
+          gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "Quickmark $GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

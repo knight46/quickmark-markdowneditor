@@ -6,15 +6,15 @@ import time
 import unittest
 
 from PySide6.QtCore import QMimeData, QTimer, Qt, QUrl
-from PySide6.QtGui import QColor, QImage, QInputMethodEvent, QTextCursor
+from PySide6.QtGui import QColor, QFileOpenEvent, QImage, QInputMethodEvent, QTextCursor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from quickmark_editor.quickmark import Quickmark, render_markdown
+from quickmark_editor.quickmark import Quickmark, QuickmarkApplication, render_markdown
 from quickmark_editor.recovery import RecoveryDraft
 
 
-APP = QApplication([])
+APP = QuickmarkApplication([])
 
 
 def check_startup(root):
@@ -67,6 +67,38 @@ class EditorTests(unittest.TestCase):
     def close_window(self):
         self.window.editor.document().setModified(False)
         self.window.close()
+
+    def test_finder_open_at_startup_and_while_running(self):
+        first = self.root.parent / "会议 notes.md"
+        second = self.root.parent / "another.markdown"
+        first.write_text("# Test", encoding="utf-8")
+        second.write_text("日本語", encoding="utf-8")
+        self.addCleanup(setattr, APP, "window", None)
+        self.addCleanup(APP.pending_files.clear)
+        APP.sendEvent(APP, QFileOpenEvent(str(first)))
+        APP.start_editor(self.window)
+        APP.processEvents()
+        self.assertEqual(self.window.path, first)
+        self.window.inline.raw.insertPlainText("draft")
+        modified = self.window.editor.markdown_text()
+        APP.sendEvent(APP, QFileOpenEvent(QUrl.fromLocalFile(str(first))))
+        APP.processEvents()
+        self.assertEqual(self.window.editor.markdown_text(), modified)
+        self.assertTrue(self.window.write_file(first))
+        APP.sendEvent(APP, QFileOpenEvent(str(second)))
+        APP.processEvents()
+        self.assertEqual(self.window.editor.markdown_text(), "日本語")
+        APP.sendEvent(APP, QFileOpenEvent(QUrl("https://example.com/file.md")))
+        self.assertFalse(APP.pending_files)
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS keyboard navigation")
+    def test_command_arrows_move_across_paragraphs(self):
+        self.window.replace_document("first\n\nlast")
+        raw = self.window.inline.raw
+        QTest.keyClick(raw, Qt.Key.Key_Down, Qt.KeyboardModifier.ControlModifier)
+        self.assertTrue(self.window.editor.textCursor().atEnd())
+        QTest.keyClick(raw, Qt.Key.Key_Up, Qt.KeyboardModifier.ControlModifier)
+        self.assertTrue(self.window.editor.textCursor().atStart())
 
     def test_find_activates_matching_paragraph_and_wraps(self):
         window = self.window

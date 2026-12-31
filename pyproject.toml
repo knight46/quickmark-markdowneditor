@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "quickmark-markdowneditor"
-version = "0.1.0"
+version = "0.2.0"
 description = "A desktop Markdown editor with live editing and PDF and HTML export"
 readme = "README.md"
 license = "MIT"

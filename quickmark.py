@@ -95,7 +95,7 @@ h1, h2, h3, h4, h5, h6 { color: #214637; margin-top: 20px; margin-bottom: 8px; }
 h1 { font-size: 26pt; } h2 { font-size: 19pt; } h3 { font-size: 15pt; }
 p { margin-top: 6px; margin-bottom: 12px; }
 a { color: #1c7052; }
-code { color: #2c624c; background-color: #edf3ee; font-family: 'Cascadia Mono', Consolas; }
+code { color: #2c624c; background-color: #edf3ee; font-family: 'Cascadia Mono', Consolas, Menlo, monospace; }
 pre { background-color: #edf3ee; margin: 12px 0; }
 blockquote { color: #547063; margin-left: 22px; }
 table { border-collapse: collapse; margin: 10px 0; }
@@ -913,8 +913,12 @@ class InlineEditor(QScrollArea):
         key, modifiers = event.key(), event.modifiers()
         cursor = self.source.textCursor()
         mode = QTextCursor.MoveMode.KeepAnchor if modifiers & shift else QTextCursor.MoveMode.MoveAnchor
-        if modifiers in {ctrl, ctrl | shift} and key in {Qt.Key.Key_Home, Qt.Key.Key_End}:
-            operation = QTextCursor.MoveOperation.Start if key == Qt.Key.Key_Home else QTextCursor.MoveOperation.End
+        if modifiers in {ctrl, ctrl | shift} and (
+            key in {Qt.Key.Key_Home, Qt.Key.Key_End}
+            or (sys.platform == "darwin" and key in {Qt.Key.Key_Up, Qt.Key.Key_Down})
+        ):
+            start = key in {Qt.Key.Key_Home, Qt.Key.Key_Up}
+            operation = QTextCursor.MoveOperation.Start if start else QTextCursor.MoveOperation.End
             cursor.movePosition(operation, mode)
             self.source.setTextCursor(cursor)
             self.reveal_requested.emit()
@@ -1022,7 +1026,10 @@ class Quickmark(QMainWindow):
         self.action(export, "PDF…", lambda: self.choose_export("pdf"))
         self.action(export, "HTML…", lambda: self.choose_export("html"))
         file.addSeparator()
-        self.action(file, "退出", self.close, "Ctrl+Q")
+        if sys.platform == "darwin":
+            self.action(file, "关闭窗口", self.close, QKeySequence.StandardKey.Close)
+        quit_action = self.action(file, "退出", self.close, "Ctrl+Q")
+        quit_action.setMenuRole(QAction.MenuRole.QuitRole)
 
         edit = self.menuBar().addMenu("编辑(&E)")
         self.action(edit, "撤销", lambda: self.history_step(self.editor.undo), "Ctrl+Z")
@@ -1034,7 +1041,8 @@ class Quickmark(QMainWindow):
         self.action(format_menu, "粗体", lambda: self.wrap("**", "**"), "Ctrl+B")
         self.action(format_menu, "斜体", lambda: self.wrap("*", "*"), "Ctrl+I")
         self.action(format_menu, "链接", lambda: self.wrap("[", "](https://)", link=True), "Ctrl+K")
-        self.action(format_menu, "行内代码", lambda: self.wrap("`", "`"), "Ctrl+`")
+        code_shortcut = "Ctrl+Shift+C" if sys.platform == "darwin" else "Ctrl+`"
+        self.action(format_menu, "行内代码", lambda: self.wrap("`", "`"), code_shortcut)
         self.action(format_menu, "代码块", lambda: self.insert_code_block(), "Ctrl+Shift+K")
         format_menu.addSeparator()
         for level in range(1, 7):
@@ -1291,6 +1299,8 @@ class Quickmark(QMainWindow):
 
     def update_title(self, _modified=None):
         filename = self.path.name if self.path else "未命名"
+        if sys.platform == "darwin":
+            self.setWindowFilePath(str(self.path) if self.path else "")
         self.setWindowTitle(f"{filename}[*] — Quickmark")
         self.setWindowModified(self.editor.document().isModified())
 
@@ -1642,6 +1652,60 @@ class Quickmark(QMainWindow):
             event.ignore()
 
 
+class QuickmarkApplication(QApplication):
+    """Finder can deliver open events before the main window exists."""
+
+    def __init__(self, argv):
+        self.window = None
+        self.pending_files = []
+        self.opening = False
+        super().__init__(argv)
+
+    def event(self, event):
+        if event.type() == QEvent.Type.FileOpen:
+            url = event.url()
+            if not url.isLocalFile() or url.authority() or not url.toLocalFile():
+                return False
+            self.pending_files.append(Path(url.toLocalFile()))
+            if self.window is not None and not self.opening:
+                QTimer.singleShot(0, self.open_pending)
+            return True
+        return super().event(event)
+
+    def open_pending(self):
+        if self.opening or not self.pending_files:
+            return
+        if self.activeModalWidget() is not None:
+            QTimer.singleShot(150, self.open_pending)
+            return
+        self.opening = True
+        try:
+            while self.pending_files:
+                path = self.pending_files.pop(0)
+                if self.window.path != path and not self.window.open_file(path):
+                    self.pending_files.clear()
+                    break
+            if self.window.isMinimized():
+                self.window.showNormal()
+            self.window.raise_()
+            self.window.activateWindow()
+        finally:
+            self.opening = False
+
+    def start_editor(self, window, path=None):
+        self.window = window
+        if path is not None:
+            self.pending_files.insert(0, path)
+        window.show()
+        QTimer.singleShot(0, self.finish_startup)
+
+    def finish_startup(self):
+        if self.pending_files:
+            self.open_pending()
+        elif self.window.path is None:
+            self.window.offer_recovery(automatic=True)
+
+
 def main():
     parser = argparse.ArgumentParser(prog="quickmark", description="Quickmark 桌面 Markdown 编辑器")
     parser.add_argument("file", nargs="?", type=Path, help="启动时打开的 Markdown 文件")
@@ -1650,10 +1714,12 @@ def main():
     if args.export_pdf and not args.file:
         parser.error("--export-pdf 需要指定 Markdown 文件")
 
-    app = QApplication([sys.argv[0]])
+    app = QuickmarkApplication([sys.argv[0]])
     app.setApplicationName("Quickmark")
     if sys.platform == "win32":
         app.setFont(QFont("Microsoft YaHei UI", 10))
+    elif sys.platform == "darwin":
+        app.styleHints().setColorScheme(Qt.ColorScheme.Light)
     app.setStyleSheet(WINDOW_STYLE)
     if args.export_pdf:
         path = args.file.expanduser().absolute()
@@ -1670,12 +1736,7 @@ def main():
             return 1
         return 0
 
-    window = Quickmark()
-    window.show()
-    if args.file is not None:
-        window.open_file(args.file.expanduser().absolute())
-    else:
-        QTimer.singleShot(0, lambda: window.offer_recovery(automatic=True))
+    app.start_editor(Quickmark(), args.file.expanduser().absolute() if args.file else None)
     return app.exec()
 
 
