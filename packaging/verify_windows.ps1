@@ -35,7 +35,9 @@ $previousPath = $env:Path
 $previousPlatform = $env:QT_QPA_PLATFORM
 try {
     $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
-    $env:QT_QPA_PLATFORM = 'offscreen'
+    # Qt's offscreen backend can draw placeholder boxes instead of system fonts.
+    # The PDF command creates no windows, so use the same backend as the editor.
+    $env:QT_QPA_PLATFORM = 'windows'
     foreach ($sample in $samples.GetEnumerator()) {
         $markdown = Join-Path $work.FullName "$($sample.Key).md"
         $pdf = Join-Path $work.FullName "$($sample.Key).pdf"
@@ -52,6 +54,9 @@ try {
         $content = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($pdf))
         if (-not $content.StartsWith('%PDF-') -or $content -notmatch '/Subtype\s*/Image\b') {
             throw "The exported PDF is missing rendered content for $($sample.Key)."
+        }
+        if ($sample.Key -eq '验证 notes' -and $content -notmatch '/Type\s*/FontDescriptor\b') {
+            throw 'The exported PDF is missing text fonts.'
         }
         Write-Output "Verified portable PDF: $pdf"
     }
