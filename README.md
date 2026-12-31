@@ -6,18 +6,24 @@
 
 Quickmark 是一个用 Python 和 PySide6 编写的桌面 Markdown 编辑器，适合写笔记、说明文档和技术文章。默认使用单栏即时编辑。光标所在的段落显示 Markdown 源码，移开后会原地渲染。文档以普通 UTF-8 Markdown 文件保存。
 
+### Windows 便携版
+
+从 [GitHub Releases](https://github.com/knight46/quickmark-markdowneditor/releases/latest) 下载 `Quickmark-*-windows-x64.zip`，完整解压后双击 `Quickmark.exe` 即可运行，无需安装 Python 或 uv。用 `Ctrl+O` 打开 `.md`，也可以把文件拖到 `Quickmark.exe` 上。如需双击 `.md` 直接打开，可在 Windows 的「打开方式」中选择该 EXE。
+
 ### 功能
 
 - 即时编辑、全文源码、分栏预览和只读阅读四种视图。
 - 标题、嵌套列表、引用、表格、任务列表、删除线、链接和代码高亮。常用静态 HTML 也可以渲染，脚本、事件属性和 iframe 会被过滤。
 - 可点击的文档大纲和自动目录。单独写一行 `[toc]` 会生成随标题更新的目录。
+- `Ctrl+F` 查找整篇 Markdown，定位到命中段落。`Enter` 和 `Shift+Enter` 可向前或向后循环查找。
 - LaTeX 行内公式和公式块，以及带中文标签的 Mermaid 流程图。
 - 粘贴截图、图片文件和图片网址。粘贴的本地图片保存到文档旁边的 `assets` 目录，另存为时会一并复制。
 - A4 PDF 和独立 HTML 导出，包含当前编辑内容、目录、公式、图表和可读取的图片。
+- 独立的本地恢复草稿，包含未命名文档中粘贴的图片。异常退出后重新打开应用即可选择恢复，也可在「文件 → 恢复草稿」中处理。
 
 ### 下载与安装
 
-需要 Git、Python 3.10 或更新版本，以及图形桌面环境。以下命令使用 Python 3.13。可以从 [Python 官网](https://www.python.org/downloads/) 下载安装包，也可以用 `uv python install 3.13` 下载独立的 Python 环境。
+从源码安装需要 Git、Python 3.10 或更新版本，以及图形桌面环境。以下命令使用 Python 3.13。可以从 [Python 官网](https://www.python.org/downloads/) 下载安装包，也可以用 `uv python install 3.13` 下载独立的 Python 环境。
 
 已验证 Windows x64 和 Ubuntu x64（WSL）上的安装与启动。已核对 macOS Intel 和 Apple Silicon 的依赖可用性；macOS 图形界面尚待实测。使用仓库锁定的 Qt 版本需要 macOS 14 或更新版本，Linux 需要 glibc 2.34 或更新版本。
 
@@ -64,12 +70,15 @@ quickmark --help
 3. 使用 `Ctrl+V` 粘贴图片，右键已渲染的图片可以复制。保留文档旁的 `assets` 目录，以便在其他位置打开 Markdown 时找到图片。
 4. 从「文件 → 导出为」选择 PDF 或 HTML。导出会包含当前未保存的改动；在线图片加载完成后可随文档导出。
 
+恢复草稿保存在用户应用数据目录，和原 Markdown 文件分开。编辑时通常每 0.5 秒写入一次恢复草稿，粘贴本地图片后立即写入。保存或明确丢弃文档时会清理草稿。如果原文件在两次启动之间已变化，恢复内容会以未命名文档打开。
+
 | 操作 | 快捷键 |
 | --- | --- |
 | 新建 / 打开 / 保存 / 另存为 | `Ctrl+N` / `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` |
 | 粗体 / 斜体 / 链接 | `Ctrl+B` / `Ctrl+I` / `Ctrl+K` |
 | 一至六级标题 | `Ctrl+1` 到 `Ctrl+6` |
 | 撤销 / 重做 | `Ctrl+Z` / `Ctrl+Y` 或 `Ctrl+Shift+Z` |
+| 查找 | `Ctrl+F` |
 | 行内代码 / 代码块 / 公式块 | `` Ctrl+` `` / `Ctrl+Shift+K` / `Ctrl+Shift+M` |
 | 源码 / 分栏 / 阅读 / 即时编辑 | `Ctrl+Alt+1` / `Ctrl+Alt+2` / `Ctrl+Alt+3` / `Ctrl+Alt+4` |
 | 显示或隐藏大纲 | `Ctrl+Shift+O` |
@@ -84,18 +93,24 @@ Quickmark 采用 [MIT 许可证](LICENSE)。分发本软件的副本或实质性
 
 Quickmark is a desktop Markdown editor built with Python and PySide6 for notes, documentation, and technical writing. Its default single-column view shows Markdown source in the paragraph you are editing and renders it in place when you move away. Documents are saved as plain UTF-8 Markdown files.
 
+### Windows portable build
+
+Download `Quickmark-*-windows-x64.zip` from [GitHub Releases](https://github.com/knight46/quickmark-markdowneditor/releases/latest). Extract the full archive and double-click `Quickmark.exe`. Python and uv are unnecessary. Press `Ctrl+O` to open a `.md` file or drop it onto `Quickmark.exe`. To open Markdown files by double-clicking them, select the executable in the Windows **Open with** dialog.
+
 ### Features
 
 - Four views for live editing, full source, split preview, and reading.
 - Headings, nested lists, quotes, tables, task lists, strikethrough, links, and highlighted code. Common static HTML is rendered, with scripts, event handlers, and iframes filtered out.
 - A clickable document outline and an automatic table of contents. Put `[toc]` on its own line to generate a contents list that follows the document's headings.
+- Find across the entire Markdown document with `Ctrl+F` and jump to the matching paragraph. `Enter` and `Shift+Enter` cycle through results.
 - Inline and display LaTeX math, plus Mermaid flowcharts with Chinese labels.
 - Paste screenshots, image files, or image URLs. Pasted local images are stored in an `assets` folder next to the document and copied when saving to a new location.
 - Export the current document to A4 PDF or standalone HTML, including the contents list, equations, diagrams, and available images.
+- Local crash-recovery drafts include pasted images in untitled documents. Reopen Quickmark after a crash, or choose File (`文件`) → Recover Draft (`恢复草稿`).
 
 ### Download and install
 
-You need Git, Python 3.10 or later, and a graphical desktop. The commands below use Python 3.13. Download Python from [Python.org](https://www.python.org/downloads/) or use `uv python install 3.13` to let uv manage the interpreter.
+Installing from source requires Git, Python 3.10 or later, and a graphical desktop. The commands below use Python 3.13. Download Python from [Python.org](https://www.python.org/downloads/) or use `uv python install 3.13` to let uv manage the interpreter.
 
 Installation and startup were verified on Windows x64 and Ubuntu x64 under WSL. Dependencies resolve on Intel and Apple Silicon Macs, with the macOS GUI still awaiting a test. The locked Qt version requires macOS 14 or later or, on Linux, glibc 2.34 or later.
 
@@ -142,12 +157,15 @@ To update, run `git pull --ff-only` from the checkout. If dependencies have chan
 3. Paste images with `Ctrl+V` or right-click a rendered image to copy it. Keep the `assets` folder next to the Markdown file when moving the document.
 4. Choose File (`文件`) → Export As (`导出为`) → PDF or HTML. The export includes unsaved edits and online images that have finished loading.
 
+Recovery drafts are stored separately from the original documents in your user application-data directory. Quickmark checkpoints about every half second during editing and immediately after pasting local images. Saving or explicitly discarding a document removes its draft. If the original file changed between sessions, Quickmark restores the draft as an untitled document.
+
 | Action | Shortcut |
 | --- | --- |
 | New / Open / Save / Save As | `Ctrl+N` / `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` |
 | Bold / Italic / Link | `Ctrl+B` / `Ctrl+I` / `Ctrl+K` |
 | Heading levels 1–6 | `Ctrl+1` through `Ctrl+6` |
 | Undo / Redo | `Ctrl+Z` / `Ctrl+Y` or `Ctrl+Shift+Z` |
+| Find | `Ctrl+F` |
 | Inline code / Code block / Math block | `` Ctrl+` `` / `Ctrl+Shift+K` / `Ctrl+Shift+M` |
 | Source / Split / Read / Live editing | `Ctrl+Alt+1` / `Ctrl+Alt+2` / `Ctrl+Alt+3` / `Ctrl+Alt+4` |
 | Toggle the outline | `Ctrl+Shift+O` |

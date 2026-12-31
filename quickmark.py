@@ -13,41 +13,39 @@ import math
 import re
 import sys
 from base64 import b64decode, b64encode
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections import Counter
-from contextlib import contextmanager
 from dataclasses import dataclass
 from difflib import SequenceMatcher
-from functools import cache
+from functools import cache, lru_cache
 from html import escape
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from PySide6.QtCore import (
-    QByteArray, QEvent, QIODevice, QMarginsF, QMimeDatabase, QObject, QSaveFile, QSignalBlocker, QSizeF,
+    QByteArray, QEvent, QMarginsF, QMimeDatabase, QObject, QSaveFile, QSignalBlocker, QSizeF,
     Qt, QTimer, QUrl, Signal,
 )
 from PySide6.QtGui import (
     QAction, QActionGroup, QColor, QDesktopServices, QFont, QFontDatabase, QFontMetrics, QImage, QImageReader,
-    QKeySequence, QPageLayout, QPageSize, QPdfWriter, QPixmap, QSyntaxHighlighter, QTextCharFormat,
+    QKeySequence, QPageLayout, QPageSize, QPdfWriter, QPixmap, QShortcut, QSyntaxHighlighter, QTextCharFormat,
     QTextCursor, QTextDocument, QTextOption,
 )
-from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PySide6.QtWidgets import (
-    QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QListWidget,
-    QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit, QScrollArea, QSplitter, QStackedWidget,
+    QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+    QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSplitter, QStackedWidget,
     QTextBrowser, QToolButton, QVBoxLayout, QWidget,
 )
 
 if __package__:
     from . import markup
+    from .recovery import RecoveryDraft, Snapshot, atomic_output, file_stamp, recovery_root, write_bytes
 else:
     import markup
+    from recovery import RecoveryDraft, Snapshot, atomic_output, file_stamp, recovery_root, write_bytes
 
 
 FILE_FILTER = "Markdown (*.md *.markdown *.mdown *.mkd);;纯文本 (*.txt);;所有文件 (*)"
-MARKDOWN = markup.create_parser()
 HEADING = re.compile(r"^ {0,3}#{1,6}(?:[ \t]+|$)")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 LIST_PREFIX = re.compile(r"^([ \t]*)([-+*]|\d{1,9}[.)])[ \t]+(\[[ xX]\][ \t]+)?")
@@ -65,6 +63,8 @@ QMenu { background: #ffffff; color: #34463d; border: 1px solid #dce1da; padding:
 QMenu::item { padding: 6px 28px 6px 18px; }
 QFrame#toolbar, QFrame#section { border-bottom: 1px solid #e1e5df; }
 QFrame#toolbar { background: #fdfdfa; }
+QFrame#findBar { background: #f3f5f0; border-bottom: 1px solid #e1e5df; }
+QLineEdit#findText { background: #ffffff; color: #25302a; border: 1px solid #a7bfb0; border-radius: 5px; padding: 5px 8px; }
 QLabel#brand { color: #214c3a; font-family: 'Segoe UI'; font-size: 19px; font-weight: 700; }
 QLabel#sectionLabel { color: #586962; font-size: 12px; font-weight: 600; }
 QLabel#emptyOutline { color: #687970; padding: 12px 18px; }
@@ -159,12 +159,28 @@ def prepare_inline_tokens(state):
             token.content = image_markdown(bytes(url.toEncoded()).decode("ascii"))
 
 
-MARKDOWN.core.ruler.before("inline", "quickmark_inline_content", prepare_inline_tokens)
+@cache
+def markdown_parser():
+    parser = markup.create_parser()
+    parser.core.ruler.before("inline", "quickmark_inline_content", prepare_inline_tokens)
+    return parser
 
 
-def render_markdown(source: str, prepare_image=None, image_bounds=None, clean_html=markup.HTML.clean) -> RenderedMarkdown:
+@lru_cache(maxsize=1024)
+def clean_preview_fragment(html):
+    return markup.preview_cleaner().clean(html)
+
+
+def clean_preview_html(html):
+    return clean_preview_fragment(html) if len(html) <= 16384 else markup.preview_cleaner().clean(html)
+
+
+def render_markdown(source: str, prepare_image=None, image_bounds=None, clean_html=clean_preview_html) -> RenderedMarkdown:
+    if not source:
+        return RenderedMarkdown([MarkdownBlock(0, 0)], [])
+    parser = markdown_parser()
     env = {"image_bounds": image_bounds}
-    tokens = MARKDOWN.parse(source, env)
+    tokens = parser.parse(source, env)
     groups = []
     headings = []
     used_anchors: set[str] = set()
@@ -204,7 +220,7 @@ def render_markdown(source: str, prepare_image=None, image_bounds=None, clean_ht
                 end += 1
         blocks.extend(MarkdownBlock(line, line) for line in range(next_line, first))
         stop = groups[group_index + 1][0] if group_index + 1 < len(groups) else len(tokens)
-        html = clean_html(MARKDOWN.renderer.render(tokens[start:stop], MARKDOWN.options, env))
+        html = clean_html(parser.renderer.render(tokens[start:stop], parser.options, env))
         blocks.append(MarkdownBlock(first, end - 1, html, token.type == "quickmark_toc"))
         next_line = end
     blocks.extend(MarkdownBlock(line, line) for line in range(next_line, len(lines)))
@@ -259,25 +275,6 @@ def render_export(source, base_url, image_bounds=None, remote_asset=None):
     return render_markdown(source, prepare_image, image_bounds, clean_html).html
 
 
-@contextmanager
-def atomic_output(path):
-    file = QSaveFile(str(path))
-    if not file.open(QIODevice.OpenModeFlag.WriteOnly):
-        raise OSError(file.errorString())
-    try:
-        yield file
-    except Exception:
-        file.cancelWriting()
-        raise
-    if not file.commit():
-        raise OSError(file.errorString())
-
-
-def write_bytes(file, data):
-    if file.write(data) != len(data):
-        raise OSError(file.errorString())
-
-
 def export_html(file, source, base_url, title, remote_asset=None):
     content = render_export(source, base_url, remote_asset=remote_asset)
     page = f"""<!doctype html>
@@ -328,6 +325,15 @@ def text_length(text: str) -> int:
     return len(text.encode("utf-16-le")) // 2
 
 
+def read_markdown(path):
+    raw = path.read_bytes()
+    encoding = "utf-8-sig" if raw.startswith(b"\xef\xbb\xbf") else "utf-8"
+    source = raw.decode(encoding)
+    endings = Counter(re.findall(r"\r\n|\r|\n", source))
+    line_ending = endings.most_common(1)[0][0] if endings else "\n"
+    return source.replace("\r\n", "\n").replace("\r", "\n"), encoding, line_ending
+
+
 class MarkdownHighlight(QSyntaxHighlighter):
     def __init__(self, document: QTextDocument):
         super().__init__(document)
@@ -373,6 +379,8 @@ class MarkdownHighlight(QSyntaxHighlighter):
 
 
 class MarkdownEditor(QPlainTextEdit):
+    images_pasted = Signal()
+    composition_finished = Signal()
     empty_hint = "开始输入 Markdown…"
 
     def __init__(self):
@@ -388,6 +396,7 @@ class MarkdownEditor(QPlainTextEdit):
         self.setPlaceholderText(self.empty_hint)
         self.highlight = MarkdownHighlight(self.document())
         self.paste_images = None
+        self.composing = False
 
     def markdown_text(self):
         return self.document().toRawText().replace("\u2029", "\n")
@@ -405,14 +414,22 @@ class MarkdownEditor(QPlainTextEdit):
                 markup += "\n\n"
             cursor.insertText(markup)
             self.setTextCursor(cursor)
+            self.images_pasted.emit()
 
     def inputMethodEvent(self, event):
-        self.setPlaceholderText("" if event.preeditString() else self.empty_hint)
+        previous = self.composing
+        self.composing = bool(event.preeditString())
+        self.setPlaceholderText("" if self.composing else self.empty_hint)
         super().inputMethodEvent(event)
+        if previous and not self.composing:
+            self.composition_finished.emit()
 
     def focusOutEvent(self, event):
         super().focusOutEvent(event)
         self.setPlaceholderText(self.empty_hint)
+        if self.composing:
+            self.composing = False
+            self.composition_finished.emit()
 
     def keyPressEvent(self, event):
         cursor = self.textCursor()
@@ -442,7 +459,7 @@ class RemoteImages(QObject):
 
     def __init__(self, parent):
         super().__init__(parent)
-        self.network = QNetworkAccessManager(self)
+        self.network = None
         self.assets = {}
         self.pending = set()
 
@@ -454,9 +471,13 @@ class RemoteImages(QObject):
         return self.assets.get(self.key(url))
 
     def fetch(self, url):
+        from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
+
         key = self.key(url)
         if key in self.assets or key in self.pending:
             return
+        if self.network is None:
+            self.network = QNetworkAccessManager(self)
         self.pending.add(key)
         request = QNetworkRequest(url)
         request.setTransferTimeout(15000)
@@ -643,8 +664,13 @@ class InlinePreview(MarkdownPreview):
 
     def resize_to_document(self):
         if self.blocks:
-            self.document().setTextWidth(max(1, self.viewport().width()))
-            self.setFixedHeight(math.ceil(self.document().size().height()) + 2)
+            document = self.document()
+            width = max(1, self.viewport().width())
+            if document.textWidth() != width:
+                document.setTextWidth(width)
+            height = math.ceil(document.size().height()) + 2
+            if self.height() != height:
+                self.setFixedHeight(height)
 
     def mousePressEvent(self, event):
         if event.button() != Qt.MouseButton.LeftButton or not self.blocks:
@@ -806,8 +832,10 @@ class InlineEditor(QScrollArea):
             self.scroll_to_cursor.start()
 
     def keep_cursor_visible(self):
-        if not self.raw.hasFocus():
-            return
+        if self.raw.hasFocus():
+            self.reveal_cursor()
+
+    def reveal_cursor(self):
         point = self.raw.viewport().mapTo(self.widget(), self.raw.cursorRect().center())
         self.ensureVisible(point.x(), point.y(), 0, 25)
 
@@ -865,7 +893,7 @@ class InlineEditor(QScrollArea):
 
     def insert_paragraph(self, event):
         modifiers = event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier
-        tokens = MARKDOWN.parse(self.active_text)
+        tokens = markdown_parser().parse(self.active_text)
         if self.spans_multiple or not tokens or tokens[0].type not in {"paragraph_open", "heading_open"}:
             return False
         cursor = self.raw.textCursor()
@@ -923,16 +951,21 @@ class InlineEditor(QScrollArea):
 
 
 class Quickmark(QMainWindow):
-    def __init__(self):
+    def __init__(self, draft_root=None):
         super().__init__()
         self.path: Path | None = None
-        self.draft_folder = TemporaryDirectory(prefix="quickmark-draft-")
+        self.draft_root = draft_root if draft_root is not None else recovery_root()
+        self.draft = RecoveryDraft(self.draft_root)
+        self.detached_base = None
+        self.saved_stamp = None
         self.attachments = set()
         self.line_ending = "\n"
         self.encoding = "utf-8"
         self.mode = "inline"
         self.rendered_source = None
+        self.outline_headings = None
         self.preview_dirty = True
+        self.find_cache = (None, None, [])
         self.resize(1190, 770)
         self.setMinimumSize(680, 460)
 
@@ -955,7 +988,14 @@ class Quickmark(QMainWindow):
 
         self.refresh_timer = QTimer(self, interval=125, singleShot=True)
         self.refresh_timer.timeout.connect(self.refresh)
+        self.recovery_timer = QTimer(self, interval=500, singleShot=True)
+        self.recovery_timer.timeout.connect(self.flush_recovery)
+        self.editor.textChanged.connect(self.queue_recovery)
         self.editor.textChanged.connect(self.queue_refresh)
+        for editor in (self.editor, self.inline.raw):
+            editor.images_pasted.connect(self.flush_recovery)
+        self.inline.raw.composition_finished.connect(self.queue_refresh)
+        QApplication.instance().applicationStateChanged.connect(self.checkpoint_when_inactive)
         self.editor.cursorPositionChanged.connect(self.update_position)
         self.editor.document().modificationChanged.connect(self.update_title)
 
@@ -977,6 +1017,7 @@ class Quickmark(QMainWindow):
         self.action(file, "打开…", self.choose_file, "Ctrl+O")
         self.action(file, "保存", self.save, "Ctrl+S")
         self.action(file, "另存为…", self.save_as, "Ctrl+Shift+S")
+        self.action(file, "恢复草稿…", self.offer_recovery)
         export = file.addMenu("导出为")
         self.action(export, "PDF…", lambda: self.choose_export("pdf"))
         self.action(export, "HTML…", lambda: self.choose_export("html"))
@@ -987,6 +1028,7 @@ class Quickmark(QMainWindow):
         self.action(edit, "撤销", lambda: self.history_step(self.editor.undo), "Ctrl+Z")
         redo = self.action(edit, "重做", lambda: self.history_step(self.editor.redo), "Ctrl+Y")
         redo.setShortcuts([QKeySequence("Ctrl+Y"), QKeySequence("Ctrl+Shift+Z")])
+        self.action(edit, "查找…", self.show_find, QKeySequence.StandardKey.Find)
 
         format_menu = self.menuBar().addMenu("格式(&M)")
         self.action(format_menu, "粗体", lambda: self.wrap("**", "**"), "Ctrl+B")
@@ -1035,6 +1077,7 @@ class Quickmark(QMainWindow):
             button.setDefaultAction(action)
             controls.addWidget(button)
         layout.addWidget(toolbar)
+        layout.addWidget(self.build_find_bar())
 
         self.outline_panel = self.panel("outline", "文档大纲", self.outline, self.empty_outline)
         self.outline_panel.setMinimumWidth(145)
@@ -1066,6 +1109,76 @@ class Quickmark(QMainWindow):
         self.statusBar().addPermanentWidget(self.count)
         self.statusBar().addPermanentWidget(QLabel("UTF-8  "))
         self.set_mode(self.mode)
+
+    def build_find_bar(self):
+        self.find_bar = QFrame(objectName="findBar")
+        controls = QHBoxLayout(self.find_bar)
+        controls.setContentsMargins(16, 6, 16, 6)
+        self.find_text = QLineEdit(objectName="findText")
+        self.find_text.setPlaceholderText("在 Markdown 中查找")
+        self.find_status = QLabel()
+        controls.addWidget(self.find_text, 1)
+        controls.addWidget(self.find_status)
+        for label, callback in (("上一个", lambda: self.find(-1)), ("下一个", lambda: self.find()), ("关闭", self.close_find)):
+            button = QPushButton(label)
+            button.clicked.connect(callback)
+            controls.addWidget(button)
+        self.find_text.textChanged.connect(lambda: self.find(0))
+        for key, callback in (("Return", self.find), ("Enter", self.find), ("Shift+Return", lambda: self.find(-1)),
+                              ("Shift+Enter", lambda: self.find(-1)), ("Escape", self.close_find)):
+            shortcut = QShortcut(QKeySequence(key), self.find_bar)
+            shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            shortcut.activated.connect(callback)
+        self.find_bar.hide()
+        return self.find_bar
+
+    def show_find(self):
+        QApplication.inputMethod().commit()
+        self.find_bar.show()
+        self.find_text.setFocus()
+        selection = self.editor.textCursor().selectedText()
+        if selection and "\u2029" not in selection:
+            self.find_text.setText(selection)
+        self.find_text.selectAll()
+
+    def close_find(self):
+        self.find_bar.hide()
+        self.focus_document()
+
+    def find(self, direction=1):
+        query = self.find_text.text()
+        if not query:
+            self.find_status.clear()
+            return
+        document = self.editor.document()
+        key = (query, document.revision())
+        if key != self.find_cache[:2]:
+            matches = []
+            cursor = document.find(query, 0)
+            while not cursor.isNull():
+                matches.append((cursor.selectionStart(), cursor.selectionEnd()))
+                cursor = document.find(query, cursor.selectionEnd())
+            self.find_cache = (*key, matches)
+        matches = self.find_cache[2]
+        if not matches:
+            self.find_status.setText("无匹配")
+            return
+        cursor = self.editor.textCursor()
+        limit = cursor.selectionEnd() if direction > 0 else cursor.selectionStart()
+        index = (bisect_left(matches, (limit,)) - (direction < 0)) % len(matches)
+        start, end = matches[index]
+        cursor.setPosition(start)
+        cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+        self.editor.setTextCursor(cursor)
+        self.find_status.setText(f"{index + 1} / {len(matches)}")
+        if self.mode == "read":
+            self.set_mode("inline")
+            self.find_text.setFocus()
+        if self.mode == "inline":
+            self.refresh()
+            QTimer.singleShot(0, self.inline.reveal_cursor)
+        else:
+            self.editor.centerCursor()
 
     @staticmethod
     def panel(name, heading, content, hint=None):
@@ -1108,6 +1221,8 @@ class Quickmark(QMainWindow):
 
     def refresh(self):
         self.refresh_timer.stop()
+        if self.mode == "inline" and self.inline.raw.composing:
+            return
         source = self.editor.markdown_text()
         if source != self.rendered_source:
             self.rendered = render_markdown(source)
@@ -1125,6 +1240,9 @@ class Quickmark(QMainWindow):
 
     def refresh_outline(self, source):
         self.count.setText(f"{sum(1 for _ in WORD.finditer(source)):,} 字词")
+        if self.outline_headings == self.rendered.headings:
+            return
+        self.outline_headings = self.rendered.headings
 
         heading_scroll = self.outline.verticalScrollBar().value()
         with QSignalBlocker(self.outline):
@@ -1234,11 +1352,16 @@ class Quickmark(QMainWindow):
         heading = "#" * level + " " + HEADING.sub("", line, count=1)
         self.amend(cursor, heading, len(heading), len(heading))
 
-    def replace_document(self, source, path=None, encoding="utf-8", line_ending="\n"):
+    def replace_document(self, source, path=None, encoding="utf-8", line_ending="\n", *, draft=None, detached_base=None):
+        self.reset_recovery(draft)
         self.path, self.encoding, self.line_ending = path, encoding, line_ending
+        self.saved_stamp = file_stamp(path) if path else None
+        self.detached_base = detached_base
         self.attachments.clear()
-        self.editor.setPlainText(source)
-        self.editor.document().setModified(False)
+        with QSignalBlocker(self.editor):
+            self.editor.setPlainText(source)
+            self.editor.document().setModified(draft is not None)
+        self.find_bar.hide()
         self.update_base_url()
         self.preview.clearHistory()
         self.preview.verticalScrollBar().setValue(0)
@@ -1250,7 +1373,70 @@ class Quickmark(QMainWindow):
         self.focus_document()
 
     def document_folder(self):
-        return self.path.parent if self.path else Path(self.draft_folder.name)
+        return self.path.parent if self.path else self.detached_base or self.draft.folder
+
+    def queue_recovery(self):
+        if not self.recovery_timer.isActive():
+            self.recovery_timer.start()
+
+    def checkpoint_when_inactive(self, state):
+        if state != Qt.ApplicationState.ApplicationActive and self.recovery_timer.isActive():
+            self.flush_recovery()
+
+    def flush_recovery(self):
+        self.recovery_timer.stop()
+        try:
+            if self.editor.document().isModified():
+                self.draft.store(Snapshot(
+                    self.editor.markdown_text(), str(self.path) if self.path else None,
+                    str(self.detached_base) if self.detached_base else None,
+                    self.encoding, self.line_ending, self.saved_stamp,
+                ))
+            else:
+                self.draft.clear_snapshot()
+        except OSError as error:
+            self.statusBar().showMessage(f"无法写入恢复草稿：{error}", 5000)
+
+    def reset_recovery(self, draft=None):
+        self.recovery_timer.stop()
+        try:
+            self.draft.discard()
+        except OSError as error:
+            self.statusBar().showMessage(f"无法清理恢复草稿：{error}", 5000)
+        self.draft = draft if draft is not None else RecoveryDraft(self.draft_root)
+
+    def offer_recovery(self, automatic=False):
+        for draft, snapshot in RecoveryDraft.pending(self.draft_root):
+            path = Path(snapshot.path) if snapshot.path else None
+            base = Path(snapshot.base) if snapshot.base else None
+            title = path.name if path else "未命名"
+            message = f'找到了“{title}”的未保存草稿。'
+            if path is not None and (snapshot.stamp is None or file_stamp(path) != snapshot.stamp):
+                base = path.parent
+                path = None
+                message += "\n原文件已变化，恢复后请另存为。"
+            prompt = QMessageBox(QMessageBox.Icon.Question, "恢复草稿", message, parent=self)
+            restore = prompt.addButton("恢复", QMessageBox.ButtonRole.AcceptRole)
+            discard = prompt.addButton("丢弃草稿", QMessageBox.ButtonRole.DestructiveRole)
+            later = prompt.addButton("稍后", QMessageBox.ButtonRole.RejectRole)
+            prompt.setDefaultButton(restore)
+            prompt.setEscapeButton(later)
+            prompt.exec()
+            if prompt.clickedButton() == discard:
+                try:
+                    draft.discard()
+                except OSError as error:
+                    self.statusBar().showMessage(f"无法清理恢复草稿：{error}", 5000)
+                continue
+            if prompt.clickedButton() == restore and self.confirm_discard():
+                self.replace_document(snapshot.text, path, snapshot.encoding, snapshot.line_ending,
+                                      draft=draft, detached_base=base)
+                self.statusBar().showMessage("已恢复草稿", 4000)
+            else:
+                draft.lock.unlock()
+            return
+        if not automatic:
+            self.statusBar().showMessage("没有可恢复的草稿", 3000)
 
     def update_base_url(self):
         base = QUrl.fromLocalFile(str(self.document_folder()) + "/")
@@ -1281,6 +1467,8 @@ class Quickmark(QMainWindow):
         markup = []
         folder = self.document_folder()
         try:
+            if folder == self.draft.folder:
+                self.draft.ensure_folder()
             (folder / "assets").mkdir(exist_ok=True)
             for image in images:
                 relative = f"assets/quickmark-{uuid4().hex}.png"
@@ -1298,7 +1486,7 @@ class Quickmark(QMainWindow):
         if folder.resolve() == destination.resolve():
             return
         attachments = set(self.attachments)
-        for token in MARKDOWN.parse(source):
+        for token in markdown_parser().parse(source):
             for child in token.children or ():
                 if child.type == "image" and ATTACHMENT_PATH.fullmatch(child.attrGet("src")):
                     attachments.add(child.attrGet("src"))
@@ -1329,15 +1517,11 @@ class Quickmark(QMainWindow):
         if not self.confirm_discard():
             return
         try:
-            raw = path.read_bytes()
-            encoding = "utf-8-sig" if raw.startswith(b"\xef\xbb\xbf") else "utf-8"
-            source = raw.decode(encoding)
+            source, encoding, line_ending = read_markdown(path)
         except (OSError, UnicodeError) as error:
             QMessageBox.warning(self, "无法打开文件", f"{path}\n\n{error}")
             return
-        endings = Counter(re.findall(r"\r\n|\r|\n", source))
-        line_ending = endings.most_common(1)[0][0] if endings else "\n"
-        self.replace_document(source.replace("\r\n", "\n").replace("\r", "\n"), path, encoding, line_ending)
+        self.replace_document(source, path, encoding, line_ending)
         return True
 
     def save(self):
@@ -1395,8 +1579,11 @@ class Quickmark(QMainWindow):
         except OSError as error:
             QMessageBox.warning(self, "无法保存文件", f"{path}\n\n{error}")
             return False
+        self.saved_stamp = file_stamp(path)
+        self.reset_recovery()
         if self.path != path:
             self.path = path
+            self.detached_base = None
             self.update_base_url()
             self.refresh()
         self.editor.document().setModified(False)
@@ -1432,6 +1619,7 @@ class Quickmark(QMainWindow):
             self.preview.scrollToAnchor(anchor)
 
     def confirm_discard(self):
+        QApplication.inputMethod().commit()
         if not self.editor.document().isModified():
             return True
         filename = self.path.name if self.path else "未命名"
@@ -1447,23 +1635,47 @@ class Quickmark(QMainWindow):
         return prompt.clickedButton() == discard
 
     def closeEvent(self, event):
-        event.setAccepted(self.confirm_discard())
+        if self.confirm_discard():
+            self.reset_recovery()
+            event.accept()
+        else:
+            event.ignore()
 
 
 def main():
     parser = argparse.ArgumentParser(prog="quickmark", description="Quickmark 桌面 Markdown 编辑器")
     parser.add_argument("file", nargs="?", type=Path, help="启动时打开的 Markdown 文件")
+    parser.add_argument("--export-pdf", metavar="OUTPUT", type=Path, help="直接把 Markdown 文件导出为 PDF")
     args = parser.parse_args()
+    if args.export_pdf and not args.file:
+        parser.error("--export-pdf 需要指定 Markdown 文件")
 
     app = QApplication([sys.argv[0]])
     app.setApplicationName("Quickmark")
     if sys.platform == "win32":
         app.setFont(QFont("Microsoft YaHei UI", 10))
     app.setStyleSheet(WINDOW_STYLE)
+    if args.export_pdf:
+        path = args.file.expanduser().absolute()
+        output = args.export_pdf.expanduser().absolute()
+        try:
+            if output.suffix.lower() != ".pdf" or output.resolve() == path.resolve():
+                raise OSError("请选择与 Markdown 源文件不同的 PDF 输出路径。")
+            source, _, _ = read_markdown(path)
+            with atomic_output(output) as file:
+                export_pdf(file, source, QUrl.fromLocalFile(str(path.parent) + "/"), path.stem)
+        except (OSError, UnicodeError) as error:
+            if sys.stderr is not None:
+                print(error, file=sys.stderr)
+            return 1
+        return 0
+
     window = Quickmark()
     window.show()
     if args.file is not None:
         window.open_file(args.file.expanduser().absolute())
+    else:
+        QTimer.singleShot(0, lambda: window.offer_recovery(automatic=True))
     return app.exec()
 
 
